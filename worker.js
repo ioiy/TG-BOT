@@ -24,6 +24,18 @@ export default {
 
     const url = new URL(request.url);
 
+    // 管理员菜单命令全集: /init 和 /settings 都会把这份列表同步到 Telegram 菜单
+    const adminMenuCommands = [
+      { command: 'chat', description: '📱 呼出联系人面板锁定单聊' },
+      { command: 'end', description: '⏹ 退出锁定单聊模式' },
+      { command: 'settings', description: '⚙️ 核心防卫功能与配置控制中心' },
+      { command: 'stats', description: '📊 查看系统运行状态数据' },
+      { command: 'blocklog', description: '🛡️ 查看详细拦截与错误记录' },
+      { command: 'banlist', description: '🚫 查看黑名单名单' },
+      { command: 'check', description: '🔍 查询用户状态 (黑名单/验证/白名单)' },
+      { command: 'whitelist', description: '⚪ 查看白名单名单' }
+    ];
+
     // ==========================================
     // 0. 安全图像代理（专为 OCR 设计，防泄露 BOT_TOKEN）
     // ==========================================
@@ -48,29 +60,14 @@ export default {
         scope: { type: 'default' }
       });
 
-      // 🌟 极简极致菜单规划：只保留最核心的系统级命令，其余全部放入 /settings 可视化面板中！
-      const adminCommands = [
-        { command: 'chat', description: '📱 呼出联系人面板锁定单聊' },
-        { command: 'end', description: '⏹ 退出锁定单聊模式' },
-        { command: 'settings', description: '⚙️ 核心防卫功能与配置控制中心' },
-        { command: 'stats', description: '📊 查看系统运行状态数据' },
-        { command: 'blocklog', description: '🛡️ 查看详细拦截与错误记录' }
-      ];
-      
       for (const adminId of ADMIN_IDS) {
-        await tgReq('setMyCommands', { commands: adminCommands, scope: { type: 'chat', chat_id: adminId } });
+        await tgReq('setMyCommands', { commands: adminMenuCommands, scope: { type: 'chat', chat_id: adminId } });
       }
 
-      // 默认初始化开关状态
-      await env.KV.put('sys_mutantfilter', 'on');
-      await env.KV.put('sys_entityfilter', 'on');
-      await env.KV.put('sys_newuserfilter', 'on');
-      await env.KV.put('sys_fingerprint', 'on');
-      await env.KV.put('sys_langshield', 'on');
-      await env.KV.put('sys_antifatigue', 'on');
-      await env.KV.put('sys_captchaexpire', 'on');
-      await env.KV.put('sys_whitelist', 'on');
-      await env.KV.put('sys_multitier', 'on');
+      // 默认初始化开关状态 (只补缺失的, 不覆盖管理员已经调好的开关)
+      for (const k of ['sys_mutantfilter','sys_entityfilter','sys_newuserfilter','sys_fingerprint','sys_langshield','sys_antifatigue','sys_captchaexpire','sys_whitelist','sys_multitier']) {
+        if (!(await env.KV.get(k))) await env.KV.put(k, 'on');
+      }
 
       return new Response(res.ok ? `✅ 初始化成功!\n1. Webhook 绑定与安全暗号生成成功: ${webhookUrl}\n2. 机器人已自动激活 10 大防御模块与可视化面板！` : `❌ 失败: ${JSON.stringify(res)}`);
     }
@@ -136,6 +133,9 @@ export default {
       return s.toLowerCase();
     };
 
+    // Markdown 转义 (访客昵称/正文里带 * _ ` [ ] 时不转义会导致转发给管理员的消息发送失败)
+    const escapeMd = (t) => (t || '').replace(/([_*`\[\]])/g, '\\$1');
+
     // 智能哈希指纹计算器 (SHA-256)
     const computeHash = async (message) => {
       const msgBuffer = new TextEncoder().encode(normalizeText(message));
@@ -173,7 +173,7 @@ export default {
       if (menu === 'main') {
         text = "⚙️ **超级防骚扰可视化系统核心控制台**\n\n您可以使用下方按钮，免命令可视化配置整个机器人的各项拦截机制与参数：";
         keyboard.push(
-          [{ text: "🛡️ 防静默安全防线 (10大开关)", callback_data: "sub_defense" }],
+          [{ text: "🛡️ 防静默安全防线 (13大开关)", callback_data: "sub_defense" }],
           [{ text: "📝 客服文案与自动回复配置", callback_data: "sub_templates" }],
           [{ text: "⛔ 违禁拦截词与过滤词库", callback_data: "sub_spam_reply" }],
           [{ text: "⚪ 进阶白名单与二级预警组", callback_data: "sub_whitelist" }],
@@ -192,11 +192,14 @@ export default {
           { key: 'antifatigue', name: '7. 算术验证防疲劳锁' },
           { key: 'captchaexpire', name: '8. 超时自毁倒计时清理' },
           { key: 'whitelist', name: '9. 白名单直达通道' },
-          { key: 'multitier', name: '10. 多级风险预警词库' }
+          { key: 'multitier', name: '10. 多级风险预警词库' },
+          { key: 'dnd', name: '11. 免打扰模式' },
+          { key: 'mediafilter', name: '12. 纯文本模式 (拦截媒体)' },
+          { key: 'spamalert', name: '13. 拦截通知提醒' }
         ];
         text = "🛡️ **多维防静默核心防线开关控制中心**\n\n点击下方按钮，一键切换模块：\n\n";
         for (const item of keys) {
-          const status = await getCacheOrKV(`sys_${item.key}`) || 'off';
+          const status = (await getCacheOrKV(`sys_${item.key}`)) || (item.key === 'spamalert' ? 'on' : 'off');
           const icon = status === 'on' ? '🟢 开启' : '🔴 关闭';
           text += `${status === 'on' ? '✅' : '❌'} **${item.name}**: ${status === 'on' ? '已激活' : '已关闭'}\n`;
           keyboard.push([{ text: `${item.name}: ${icon}`, callback_data: `toggle_${item.key}` }]);
@@ -280,6 +283,210 @@ export default {
         [{ text: '🙋 呼叫人工客服', callback_data: 'faq_human' }]
       ]
     };
+
+    // 拉黑并记录昵称、原因、时间, 供 /banlist 和 /check 显示
+    const banUser = async (uid, name, reason) => {
+      await putCacheAndKV(`banned_${uid}`, JSON.stringify({ name: name || '', reason: reason || '', time: Date.now() }));
+    };
+    const parseBanMeta = (val) => {
+      try { const o = JSON.parse(val); return (o && typeof o === 'object') ? o : null; } catch (e) { return null; }
+    };
+    const fmtBanDate = (ts) => {
+      if (!ts) return '';
+      const d = new Date(ts + 8 * 3600 * 1000);
+      return `${(d.getUTCMonth() + 1).toString().padStart(2, '0')}-${d.getUTCDate().toString().padStart(2, '0')}`;
+    };
+
+    // 黑名单面板: 名单 + 每人一个解封按钮 + 一键清空按钮
+    const showBanlist = async (adminId, page = 0) => {
+      const banRes = await env.KV.list({ prefix: 'banned_' });
+      if (!banRes.keys.length) {
+        await sendAdminPanel(adminId, '✅ **黑名单是空的**，目前没有被拉黑的用户。');
+        return;
+      }
+      const clean = (t) => (t || '未知').replace(/[*_`\[\]]/g, '');
+      const totalPages = Math.max(1, Math.ceil(banRes.keys.length / 20));
+      page = Math.min(Math.max(page, 0), totalPages - 1);
+      let banText = `🚫 **黑名单名单 (共 ${banRes.keys.length} 人 · 第 ${page + 1}/${totalPages} 页)**\n\n`;
+      const banKeyboard = [];
+      for (const k of banRes.keys.slice(page * 20, page * 20 + 20)) {
+        const uid = k.name.replace('banned_', '');
+        const meta = parseBanMeta(await env.KV.get(k.name));
+        const uname = clean((meta && meta.name) || await env.KV.get(`user_info_${uid}`));
+        const extra = meta && meta.reason ? ` · ${clean(meta.reason)}${meta.time ? ` · ${fmtBanDate(meta.time)}` : ''}` : ' · 旧记录';
+        banText += `- 👤 ${uname} (\`${uid}\`)${extra}\n`;
+        banKeyboard.push([{ text: `✅ 解封 ${uname} (${uid})`, callback_data: `unban_${uid}` }]);
+      }
+      if (totalPages > 1) {
+        const navRow = [];
+        if (page > 0) navRow.push({ text: '⬅️ 上一页', callback_data: `banlist_page_${page - 1}` });
+        if (page < totalPages - 1) navRow.push({ text: '下一页 ➡️', callback_data: `banlist_page_${page + 1}` });
+        banKeyboard.push(navRow);
+      }
+      banText += `\n\n点上方按钮解封单个人 (并加白名单)，或用下方按钮一键清空整个黑名单。查某个人用 /check。`;
+      banKeyboard.push([{ text: `🗑️ 一键清空黑名单 (共 ${banRes.keys.length} 人)`, callback_data: 'banlist_clear' }]);
+      await sendAdminPanel(adminId, banText, { inline_keyboard: banKeyboard });
+    };
+
+    // 白名单面板: 名单 + 每人一个移出按钮 + 一键清空
+    const showWhitelist = async (adminId) => {
+      const wList = JSON.parse(await getCacheOrKV('whitelist_users') || '[]');
+      if (!wList.length) {
+        await sendAdminPanel(adminId, '⚪ **白名单是空的**。\n\n在 /settings 的白名单管理里可以添加，或解封黑名单用户时自动加入。');
+        return;
+      }
+      const clean = (t) => (t || '未知').replace(/[*_`\[\]]/g, '');
+      let text = `⚪ **白名单名单 (共 ${wList.length} 人, 免验证直达)**\n\n`;
+      const keyboard = [];
+      for (const uid of wList.slice(0, 20)) {
+        const uname = clean(await env.KV.get(`user_info_${uid}`));
+        text += `- 👤 ${uname} (\`${uid}\`)\n`;
+        keyboard.push([{ text: `⚫ 移出 ${uname} (${uid})`, callback_data: `wl_remove_${uid}` }]);
+      }
+      if (wList.length > 20) text += `\n仅显示前 20 人。`;
+      keyboard.push([{ text: `🗑️ 一键清空白名单 (共 ${wList.length} 人)`, callback_data: 'wl_clear' }]);
+      await sendAdminPanel(adminId, text, { inline_keyboard: keyboard });
+    };
+
+    // 查询某个访客的状态并以面板形式发给管理员 (黑名单/验证/白名单 + 一键拉黑或解封)
+    const showUserCheck = async (adminId, checkId) => {
+      const clean = (t) => (t || '未知').replace(/[*_`\[\]]/g, '');
+      const banVal = await env.KV.get(`banned_${checkId}`);
+      const isBanned = !!banVal;
+      const banMeta = parseBanMeta(banVal);
+      const verifiedVal = await env.KV.get(`user_${checkId}`, { cacheTtl: 30 });
+      const wList = JSON.parse(await getCacheOrKV('whitelist_users') || '[]');
+      const uname = clean((banMeta && banMeta.name) || await env.KV.get(`user_info_${checkId}`));
+      const note = await env.KV.get(`note_${checkId}`);
+      const checkText = `🔍 **用户状态查询**\n\n👤 昵称: ${uname}${note ? ` (备注: ${clean(note)})` : ''}\n🆔 ID: \`${checkId}\`\n🚫 黑名单: ${isBanned ? `**在黑名单里**${banMeta && banMeta.reason ? ` (${clean(banMeta.reason)}${banMeta.time ? ` · ${fmtBanDate(banMeta.time)}` : ''})` : ' (旧记录, 无原因)'}` : '不在黑名单'}\n✅ 人机验证: ${verifiedVal === 'verified_cf' ? '已通过 (有效期内)' : '未通过 / 已过期'}\n⚪ 白名单: ${wList.includes(checkId) ? '在白名单 (免验证直达)' : '不在白名单'}`;
+      const checkKeyboard = isBanned
+        ? [[{ text: '✅ 解封并加白名单', callback_data: `unban_${checkId}` }]]
+        : [[{ text: '🚫 拉黑此用户', callback_data: `qban_${checkId}` }]];
+      await sendAdminPanel(adminId, checkText, { inline_keyboard: checkKeyboard });
+    };
+
+    // ==========================================
+    // Cloudflare Turnstile 人机验证
+    // ==========================================
+    const TURNSTILE_SITE_KEY = env.TURNSTILE_SITE_KEY;
+    const TURNSTILE_SECRET_KEY = env.TURNSTILE_SECRET_KEY;
+    const VERIFY_TTL_SECONDS = 7 * 24 * 3600; // 验证有效期 7 天
+
+    const hmacHex = async (message) => {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(BOT_TOKEN),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+      );
+      const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+      return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
+    };
+
+    // 生成带签名的验证链接：只有机器人发出的链接才有效，10 分钟过期，别人改不了 uid 冒充
+    const makeVerifyUrl = async (uid) => {
+      const exp = Math.floor(Date.now() / 1000) + 600;
+      const sig = await hmacHex(`${uid}.${exp}`);
+      return `https://${url.hostname}/verify?uid=${uid}&exp=${exp}&sig=${sig}`;
+    };
+
+    const checkVerifySig = async (uid, exp, sig) => {
+      if (!/^\d+$/.test(uid || '') || !/^\d+$/.test(exp || '') || !sig) return false;
+      if (Number(exp) < Math.floor(Date.now() / 1000)) return false;
+      const expected = await hmacHex(`${uid}.${exp}`);
+      if (expected.length !== sig.length) return false;
+      let diff = 0;
+      for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i);
+      return diff === 0;
+    };
+
+    const verifyPage = (title, bodyHtml, status = 200) => new Response(
+      `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">` +
+      `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+      `<title>${title}</title>` +
+      `<style>body{font-family:system-ui,sans-serif;margin:0;padding:40px 20px;text-align:center}` +
+      `.box{max-width:360px;margin:0 auto}button{margin-top:16px;padding:10px 28px;font-size:16px;` +
+      `border:0;border-radius:8px;background:#f6821f;color:#fff;cursor:pointer}` +
+      `.cf-turnstile{display:flex;justify-content:center}</style></head>` +
+      `<body><div class="box"><h2>${title}</h2>${bodyHtml}</div></body></html>`,
+      { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+    );
+
+    if (url.pathname === '/verify') {
+      if (!TURNSTILE_SITE_KEY || !TURNSTILE_SECRET_KEY) {
+        return verifyPage('尚未配置', '<p>管理员尚未配置 Turnstile 密钥，请稍后再试。</p>', 500);
+      }
+
+      if (request.method === 'GET') {
+        const uid = url.searchParams.get('uid') || '';
+        const exp = url.searchParams.get('exp') || '';
+        const sig = url.searchParams.get('sig') || '';
+        if (!(await checkVerifySig(uid, exp, sig))) {
+          return verifyPage('链接已失效', '<p>验证链接已过期，请回到 Telegram 重新发送一条消息，获取新的验证链接。</p>', 403);
+        }
+        return verifyPage('人机验证',
+          '<p>完成下方验证后，即可回到 Telegram 与客服对话。</p>' +
+          '<form method="POST" action="/verify">' +
+          `<input type="hidden" name="uid" value="${uid}">` +
+          `<input type="hidden" name="exp" value="${exp}">` +
+          `<input type="hidden" name="sig" value="${sig}">` +
+          `<div class="cf-turnstile" data-sitekey="${TURNSTILE_SITE_KEY}" data-theme="auto"></div>` +
+          '<button type="submit">提交验证</button></form>' +
+          '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>'
+        );
+      }
+
+      if (request.method === 'POST') {
+        const form = await request.formData();
+        const uid = String(form.get('uid') || '');
+        const exp = String(form.get('exp') || '');
+        const sig = String(form.get('sig') || '');
+        const token = String(form.get('cf-turnstile-response') || '');
+
+        if (!(await checkVerifySig(uid, exp, sig))) {
+          return verifyPage('链接已失效', '<p>验证链接已过期，请回到 Telegram 重新发送一条消息，获取新的验证链接。</p>', 403);
+        }
+        if (await env.KV.get(`banned_${uid}`)) {
+          return verifyPage('已被拦截', '<p>该账号已被管理员拦截。</p>', 403);
+        }
+
+        const fd = new FormData();
+        fd.append('secret', TURNSTILE_SECRET_KEY);
+        fd.append('response', token);
+        const ip = request.headers.get('CF-Connecting-IP');
+        if (ip) fd.append('remoteip', ip);
+
+        let outcome = { success: false };
+        try {
+          const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: fd });
+          outcome = await r.json();
+        } catch (e) {}
+
+        if (!outcome.success || (outcome.hostname && outcome.hostname !== url.hostname)) {
+          const retryUrl = await makeVerifyUrl(uid);
+          return verifyPage('验证失败', `<p>没有通过人机验证，请<a href="${retryUrl}">点这里重试</a>。</p>`, 403);
+        }
+
+        await putCacheAndKV(`user_${uid}`, 'verified_cf', { expirationTtl: VERIFY_TTL_SECONDS });
+        ctx.waitUntil(incStat('verified'));
+        await deleteCacheAndKV(`fails_${uid}`);
+        ctx.waitUntil(tgReq('sendMessage', { chat_id: uid, text: '✅ 人机验证通过！现在可以直接发送消息了。\n\n如果第一条消息仍提示需要验证，是状态同步延迟，等 1 分钟再发即可，不用重复验证。' }));
+        // 通知管理员有新访客通过验证
+        for (const admin of ADMIN_IDS) {
+          ctx.waitUntil(tgReq('sendMessage', {
+            chat_id: admin,
+            text: `🆕 **新访客通过人机验证**\n\n🆔 ID: \`${uid}\`\n验证有效期 7 天，他接下来发的消息会转发到你这里。`,
+            parse_mode: 'Markdown',
+            reply_markup: { inline_keyboard: [[
+              { text: '🔍 查看状态', callback_data: `check_${uid}` },
+              { text: '🚫 直接拉黑', callback_data: `qban_${uid}` }
+            ]] }
+          }));
+        }
+        return verifyPage('验证通过', '<p>✅ 验证通过，请关闭此页面，回到 Telegram 发送消息。</p><p>如果第一条消息仍提示需要验证，等 1 分钟再发即可，不用重复验证。</p>');
+      }
+    }
 
     if (request.method === 'POST' && url.pathname === '/webhook') {
       if (request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== WEBHOOK_SECRET) {
@@ -461,7 +668,7 @@ export default {
         if (cb.data.startsWith('unban_')) {
           const targetId = cb.data.replace('unban_', '');
           await deleteCacheAndKV(`banned_${targetId}`);
-          await putCacheAndKV(`user_${targetId}`, 'verified', TTL);
+          await putCacheAndKV(`user_${targetId}`, 'verified_cf', TTL);
           
           let wList = JSON.parse(await getCacheOrKV('whitelist_users') || '[]');
           if (!wList.includes(targetId)) wList.push(targetId);
@@ -469,6 +676,98 @@ export default {
 
           await tgReq('answerCallbackQuery', { callback_query_id: cb.id, text: `✅ 已经成功赦免并加白用户: ${targetId}`, show_alert: true });
           await tgReq('editMessageReplyMarkup', { chat_id: userId, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [] } });
+          return new Response('OK');
+        }
+
+        // --- 黑名单一键清空 (二次确认防误触) ---
+        if (cb.data === 'banlist_clear') {
+          if (!isAdmin) return new Response('OK');
+          const banRes = await env.KV.list({ prefix: 'banned_' });
+          await sendAdminPanel(userId,
+            `⚠️ **确认清空黑名单？**\n\n将解封全部 **${banRes.keys.length}** 人。清空后他们可以重新过人机验证再联系你，白名单不受影响。此操作不可撤销。`,
+            { inline_keyboard: [[
+              { text: '🗑️ 确认清空', callback_data: 'banlist_clear_confirm' },
+              { text: '↩️ 取消', callback_data: 'banlist_clear_cancel' }
+            ]] });
+          return new Response('OK');
+        }
+        if (cb.data === 'banlist_clear_confirm') {
+          if (!isAdmin) return new Response('OK');
+          // 分页收集全部黑名单记录再逐个删除 (KV 单次 list 最多返回 1000 条)
+          const allBannedKeys = [];
+          let cursor;
+          do {
+            const page = await env.KV.list({ prefix: 'banned_', cursor });
+            allBannedKeys.push(...page.keys.map(k => k.name));
+            cursor = page.list_complete ? undefined : page.cursor;
+          } while (cursor);
+          let cleared = 0;
+          for (const key of allBannedKeys) {
+            await deleteCacheAndKV(key);
+            cleared++;
+          }
+          await tgReq('answerCallbackQuery', { callback_query_id: cb.id, text: `✅ 黑名单已清空，共解封 ${cleared} 人`, show_alert: true });
+          await sendAdminPanel(userId, `✅ **黑名单已一键清空**，共解封 **${cleared}** 人。\n\n他们下次联系时会先过人机验证，不会直接进来。`);
+          return new Response('OK');
+        }
+        if (cb.data === 'banlist_clear_cancel') {
+          if (!isAdmin) return new Response('OK');
+          await showBanlist(userId);
+          return new Response('OK');
+        }
+        if (cb.data.startsWith('banlist_page_')) {
+          if (!isAdmin) return new Response('OK');
+          await showBanlist(userId, parseInt(cb.data.replace('banlist_page_', '')) || 0);
+          return new Response('OK');
+        }
+
+        // --- 近期拦截记录一键清空 ---
+        if (cb.data === 'blocklog_clear') {
+          if (!isAdmin) return new Response('OK');
+          await deleteCacheAndKV('log_blocks');
+          await tgReq('answerCallbackQuery', { callback_query_id: cb.id, text: '✅ 拦截记录已清空', show_alert: true });
+          await sendAdminPanel(userId, '✅ **近期拦截记录已清空。**\n\n新的拦截会重新开始记录，发送 /blocklog 查看。');
+          return new Response('OK');
+        }
+
+        // --- 白名单移出/清空 + 状态查询按钮 ---
+        if (cb.data.startsWith('wl_remove_')) {
+          if (!isAdmin) return new Response('OK');
+          const targetId = cb.data.replace('wl_remove_', '');
+          let wList = JSON.parse(await getCacheOrKV('whitelist_users') || '[]');
+          wList = wList.filter(id => id !== targetId);
+          await putCacheAndKV('whitelist_users', JSON.stringify(wList));
+          await tgReq('answerCallbackQuery', { callback_query_id: cb.id, text: `✅ 已将 ${targetId} 移出白名单`, show_alert: true });
+          await showWhitelist(userId);
+          return new Response('OK');
+        }
+        if (cb.data === 'wl_clear') {
+          if (!isAdmin) return new Response('OK');
+          const wList = JSON.parse(await getCacheOrKV('whitelist_users') || '[]');
+          await sendAdminPanel(userId,
+            `⚠️ **确认清空白名单？**\n\n将移出全部 **${wList.length}** 人，他们下次联系时需要重新过人机验证。此操作不可撤销。`,
+            { inline_keyboard: [[
+              { text: '🗑️ 确认清空', callback_data: 'wl_clear_confirm' },
+              { text: '↩️ 取消', callback_data: 'wl_clear_cancel' }
+            ]] });
+          return new Response('OK');
+        }
+        if (cb.data === 'wl_clear_confirm') {
+          if (!isAdmin) return new Response('OK');
+          const wList = JSON.parse(await getCacheOrKV('whitelist_users') || '[]');
+          await putCacheAndKV('whitelist_users', '[]');
+          await tgReq('answerCallbackQuery', { callback_query_id: cb.id, text: `✅ 白名单已清空，共移出 ${wList.length} 人`, show_alert: true });
+          await sendAdminPanel(userId, `✅ **白名单已一键清空**，共移出 **${wList.length}** 人。`);
+          return new Response('OK');
+        }
+        if (cb.data === 'wl_clear_cancel') {
+          if (!isAdmin) return new Response('OK');
+          await showWhitelist(userId);
+          return new Response('OK');
+        }
+        if (cb.data.startsWith('check_')) {
+          if (!isAdmin) return new Response('OK');
+          await showUserCheck(userId, cb.data.replace('check_', ''));
           return new Response('OK');
         }
 
@@ -523,7 +822,7 @@ export default {
           await tgReq('deleteMessage', { chat_id: userId, message_id: cb.message.message_id });
         } else if (cb.data.startsWith('qban_')) {
           const targetId = cb.data.replace('qban_', '');
-          await putCacheAndKV(`banned_${targetId}`, 'true');
+          await banUser(targetId, await env.KV.get(`user_info_${targetId}`), '管理员手动拉黑');
           await tgReq('answerCallbackQuery', { callback_query_id: cb.id, text: '🚫 拦截成功：已将该用户永久拉黑', show_alert: true });
           await tgReq('editMessageReplyMarkup', { chat_id: userId, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [] } });
         } else if (cb.data === 'clear_stats') {
@@ -539,7 +838,9 @@ export default {
           let count = 0;
           for (const k of (await env.KV.list({ prefix: 'user_' })).keys) {
             if (!k.name.startsWith('user_info_')) {
-              ctx.waitUntil(tgReq('copyMessage', { chat_id: k.name.replace('user_', ''), from_chat_id: userId, message_id: bcMsgId }));
+              const targetUid = k.name.replace('user_', '');
+              if (await env.KV.get(`banned_${targetUid}`)) continue; // 广播不发给黑名单
+              ctx.waitUntil(tgReq('copyMessage', { chat_id: targetUid, from_chat_id: userId, message_id: bcMsgId }));
               count++;
             }
           }
@@ -552,7 +853,7 @@ export default {
           await sendAdminPanel(userId, '❌ 广播任务已取消。');
         } else if (cb.data === 'captcha_pass') {
           // 最终验证通过
-          await putCacheAndKV(`user_${userId}`, 'verified', TTL);
+          await putCacheAndKV(`user_${userId}`, 'verified_cf', TTL);
           ctx.waitUntil(putCacheAndKV(`user_info_${userId}`, userName, TTL));
           ctx.waitUntil(incStat('verified'));
           
@@ -568,7 +869,7 @@ export default {
           
           let maxFails = parseInt(await getCacheOrKV('sys_maxfails') || '3');
           if (fails >= maxFails) {
-            await putCacheAndKV(`banned_${userId}`, 'true');
+            await banUser(userId, userName, '多次验证错误');
             ctx.waitUntil(addBlockLog(userId, userName, '多次验证错误拉黑', `连续失败 ${fails} 次`));
             await tgReq('editMessageText', { chat_id: userId, message_id: cb.message.message_id, text: isZh ? '🚫 **验证失败次数过多，您已被永久拦截。**' : '🚫 **Too many failed attempts. Blocked.**', parse_mode: 'Markdown' });
             
@@ -586,6 +887,34 @@ export default {
                text: isZh ? `❌ 选错啦，请重试！\n(警告: 错误 ${maxFails} 次将被永久拉黑，当前 ${fails} 次)` : '❌ Wrong answer, try again', 
                show_alert: true 
             });
+          }
+        }
+        return new Response('OK');
+      }
+
+      // ==========================================
+      // 1.5 访客编辑消息提醒 (防先发正常内容、再编辑成广告绕过检查)
+      // ==========================================
+      if (update.edited_message) {
+        const em = update.edited_message;
+        const emUid = em.from.id.toString();
+        if (em.chat.type === 'private' && !ADMIN_IDS.includes(emUid)) {
+          const emVerified = (await env.KV.get(`user_${emUid}`, { cacheTtl: 30 })) === 'verified_cf';
+          const emBanned = await env.KV.get(`banned_${emUid}`);
+          if (emVerified && !emBanned) {
+            const emName = [em.from.first_name, em.from.last_name].filter(Boolean).join(' ') || '未知用户';
+            const emText = em.text || em.caption || '[媒体消息]';
+            for (const admin of ADMIN_IDS) {
+              ctx.waitUntil(tgReq('sendMessage', {
+                chat_id: admin,
+                text: `✏️ **访客编辑了消息**\n\n👤 ${escapeMd(emName)} (\`${emUid}\`) 编辑后的内容：\n\n${escapeMd(emText)}`,
+                parse_mode: 'Markdown',
+                reply_markup: { inline_keyboard: [[
+                  { text: '🔍 查看状态', callback_data: `check_${emUid}` },
+                  { text: '🚫 强力拉黑', callback_data: `qban_${emUid}` }
+                ]] }
+              }));
+            }
           }
         }
         return new Response('OK');
@@ -742,6 +1071,16 @@ export default {
                 });
              }
 
+             // 查询用户状态: 管理员从菜单点 /check 后输入的 ID
+             else if (inputState === 'state_check') {
+                const checkId = text.trim();
+                if (/^\d+$/.test(checkId)) {
+                   await showUserCheck(userId, checkId);
+                } else {
+                   await tgReq('sendMessage', { chat_id: userId, text: '⚠️ 用户 ID 必须是纯数字，请重新发送 /check 再输入。' });
+                }
+             }
+
              // 精准卡片备注修改状态
              else if (inputState.startsWith('state_note_')) {
                 const targetId = inputState.replace('state_note_', '');
@@ -807,6 +1146,8 @@ export default {
             }
 
             if (cmd === '/settings') {
+              // 顺带把管理员菜单同步成最新命令列表 (新增命令部署后点一次 /settings 即可在菜单里看到)
+              ctx.waitUntil(tgReq('setMyCommands', { commands: adminMenuCommands, scope: { type: 'chat', chat_id: userId } }));
               await renderPanel(userId, 'main');
               return new Response('OK');
             }
@@ -829,7 +1170,30 @@ export default {
                 return new Response('OK');
               }
               const reply = JSON.parse(logsStr).map((l, i) => `${i+1}. [${l.time}] 👤 **${l.name}** (\`${l.id}\`)\n   🚫 ${l.reason}: _${l.content}_`).join('\n\n');
-              await sendAdminPanel(userId, `🛡️ **近期拦截详情溯源 (最近20条)**\n\n${reply}`);
+              await sendAdminPanel(userId, `🛡️ **近期拦截详情溯源 (最近20条)**\n\n${reply}`, {
+                inline_keyboard: [[{ text: '🗑️ 一键清空拦截记录', callback_data: 'blocklog_clear' }]]
+              });
+              return new Response('OK');
+            }
+
+            if (cmd === '/banlist') {
+              await showBanlist(userId);
+              return new Response('OK');
+            }
+
+            if (cmd === '/whitelist') {
+              await showWhitelist(userId);
+              return new Response('OK');
+            }
+
+            if (cmd === '/check') {
+              const checkId = (text.split(/\s+/)[1] || '').trim();
+              if (!/^\d+$/.test(checkId)) {
+                await putCacheAndKV(`input_state_${userId}`, 'state_check', { expirationTtl: 300 });
+                await tgReq('sendMessage', { chat_id: userId, text: '🔍 请发送要查询的用户 ID (纯数字)，例如 123456789。发送 cancel 取消。' });
+                return new Response('OK');
+              }
+              await showUserCheck(userId, checkId);
               return new Response('OK');
             }
 
@@ -881,6 +1245,13 @@ export default {
         // ----------------------------------------
         ctx.waitUntil(incStat('msgs'));
 
+        // 1. 黑名单检查
+        if (await getCacheOrKV(`banned_${userId}`)) {
+           ctx.waitUntil(incStat('blocked'));
+           ctx.waitUntil(addBlockLog(userId, userName, '黑名单拦截', msg.text || '[媒体消息]'));
+           return new Response('OK');
+        }
+
         // Feature 9: 白名单机制
         const isWhitelistOn = await getCacheOrKV('sys_whitelist') === 'on';
         if (isWhitelistOn) {
@@ -891,13 +1262,6 @@ export default {
               }
               return new Response('OK');
            }
-        }
-
-        // 1. 黑名单检查
-        if (await getCacheOrKV(`banned_${userId}`)) {
-           ctx.waitUntil(incStat('blocked'));
-           ctx.waitUntil(addBlockLog(userId, userName, '黑名单拦截', msg.text || '[媒体消息]'));
-           return new Response('OK');
         }
 
         // 2. 媒体拦截检查
@@ -924,7 +1288,7 @@ export default {
         }
 
         // 3. 验证状态检查
-        const isVerified = await getCacheOrKV(`user_${userId}`);
+        const isVerified = (await env.KV.get(`user_${userId}`, { cacheTtl: 30 })) === 'verified_cf' ? 'verified' : null;
         const lang = msg.from.language_code || 'en';
         const isZh = lang.startsWith('zh');
 
@@ -939,26 +1303,37 @@ export default {
           // Feature 7: 刷屏限流防卫 (10分钟冷冻)
           if (await getCacheOrKV(`flood_banned_${userId}`)) return new Response('OK');
 
-          ctx.waitUntil(putCacheAndKV(`user_info_${userId}`, userName, TTL)); // 刷新活跃度
+          // 昵称没变就不重复写 KV, 省写入额度
+          if ((await getCacheOrKV(`user_info_${userId}`)) !== userName) {
+             ctx.waitUntil(putCacheAndKV(`user_info_${userId}`, userName, TTL));
+          }
           const note = await getCacheOrKV(`note_${userId}`);
           const display = note ? `${note} (原名: ${userName})` : userName;
 
-          // 频率判定
-          let rateStr = await getCacheOrKV(`rate_${userId}`) || '[]';
-          let rateArr = JSON.parse(rateStr);
-          const now = Date.now();
-          rateArr.push(now);
-          rateArr = rateArr.filter(ts => now - ts < 5000);
-          if (rateArr.length > 5) {
-             await putCacheAndKV(`flood_banned_${userId}`, 'true', { expirationTtl: 600 });
-             await deleteCacheAndKV(`rate_${userId}`);
-             await tgReq('sendMessage', { chat_id: userId, text: '⚠️ 发送过于频繁，为防止刷屏，您已被系统暂时禁言 10 分钟。' });
-             for (const admin of ADMIN_IDS) {
-                 ctx.waitUntil(tgReq('sendMessage', { chat_id: admin, text: `🚨 **刷屏限流报警**\n\n访客 👤 **${display}** (\`${userId}\`) 发送频率过高 (5秒内>5条)，已被系统自动冻结禁言 10 分钟。`, parse_mode: 'Markdown' }));
-             }
-             return new Response('OK');
+          // 频率判定: 10秒内超过10条才冻结5分钟; 相册(media_group)整组只算一条, 防误伤
+          let skipRateCount = false;
+          if (msg.media_group_id) {
+             const albumKey = `album_${userId}_${msg.media_group_id}`;
+             if (await env.KV.get(albumKey)) skipRateCount = true;
+             else ctx.waitUntil(env.KV.put(albumKey, '1', { expirationTtl: 120 }));
           }
-          ctx.waitUntil(putCacheAndKV(`rate_${userId}`, JSON.stringify(rateArr), { expirationTtl: 60 }));
+          if (!skipRateCount) {
+             let rateStr = await getCacheOrKV(`rate_${userId}`) || '[]';
+             let rateArr = JSON.parse(rateStr);
+             const now = Date.now();
+             rateArr.push(now);
+             rateArr = rateArr.filter(ts => now - ts < 10000);
+             if (rateArr.length > 10) {
+                await putCacheAndKV(`flood_banned_${userId}`, 'true', { expirationTtl: 300 });
+                await deleteCacheAndKV(`rate_${userId}`);
+                await tgReq('sendMessage', { chat_id: userId, text: '⚠️ 发送过于频繁，为防止刷屏，您已被系统暂时禁言 5 分钟。' });
+                for (const admin of ADMIN_IDS) {
+                    ctx.waitUntil(tgReq('sendMessage', { chat_id: admin, text: `🚨 **刷屏限流报警**\n\n访客 👤 **${escapeMd(display)}** (\`${userId}\`) 发送频率过高 (10秒内>10条)，已被系统自动冻结禁言 5 分钟。`, parse_mode: 'Markdown' }));
+                }
+                return new Response('OK');
+             }
+             ctx.waitUntil(putCacheAndKV(`rate_${userId}`, JSON.stringify(rateArr), { expirationTtl: 60 }));
+          }
 
           // ------------------------------------------
           // 🛡️ 立体安检扫描 (全面拦截高难度伪装广告)
@@ -994,7 +1369,7 @@ export default {
              const cyrillicPattern = /[\u0400-\u04FF]/; // 俄语/西里尔
              const arabicPattern = /[\u0600-\u06FF]/;   // 阿拉伯语
              if (cyrillicPattern.test(userName) || cyrillicPattern.test(rawContent) || arabicPattern.test(userName)) {
-                await putCacheAndKV(`banned_${userId}`, 'true');
+                await banUser(userId, userName, '小语种隔离');
                 ctx.waitUntil(incStat('blocked'));
                 ctx.waitUntil(addBlockLog(userId, userName, '小语种物理隔离', `触发名/正文特殊语系: ${rawContent}`));
                 return new Response('OK');
@@ -1011,9 +1386,22 @@ export default {
                 if (linkTypes.includes(ent.type)) { hasForbiddenEntity = true; break; }
              }
              if (hasForbiddenEntity) {
-                await putCacheAndKV(`banned_${userId}`, 'true');
+                // 先警告累计, 3次再拉黑: 正常访客偶尔发个链接不至于直接永久封禁
+                const strikes = parseInt(await env.KV.get(`link_strikes_${userId}`) || '0') + 1;
                 ctx.waitUntil(incStat('blocked'));
-                ctx.waitUntil(addBlockLog(userId, userName, '超链实体黑名单拦截', rawContent));
+                if (strikes >= 3) {
+                   await banUser(userId, userName, '多次发送超链接/提及');
+                   await deleteCacheAndKV(`link_strikes_${userId}`);
+                   ctx.waitUntil(addBlockLog(userId, userName, '超链累计3次拉黑', rawContent));
+                   await tgReq('sendMessage', { chat_id: userId, text: '🚫 您已累计 3 次发送链接/提及，已被系统拉黑。' });
+                } else {
+                   await putCacheAndKV(`link_strikes_${userId}`, strikes.toString(), { expirationTtl: 7 * 24 * 3600 });
+                   ctx.waitUntil(addBlockLog(userId, userName, `超链拦截警告 ${strikes}/3`, rawContent));
+                   await tgReq('sendMessage', {
+                     chat_id: userId, reply_to_message_id: msgId,
+                     text: `⚠️ 为防止广告，带链接/@提及/电话号码的消息已被拦截 (第 ${strikes}/3 次，累计 3 次将拉黑)。请改用纯文字描述您的问题。`
+                   });
+                }
                 return new Response('OK');
              }
           }
@@ -1024,7 +1412,7 @@ export default {
           if (isFingerprintOn && rawContent) {
              let spamHashes = JSON.parse(await getCacheOrKV('spam_hashes') || '[]');
              if (spamHashes.includes(msgHash)) {
-                await putCacheAndKV(`banned_${userId}`, 'true');
+                await banUser(userId, userName, '群控指纹匹配');
                 ctx.waitUntil(incStat('blocked'));
                 ctx.waitUntil(addBlockLog(userId, userName, '群控哈希指纹匹配封禁', `哈希匹配: ${msgHash}`));
                 return new Response('OK');
@@ -1040,7 +1428,7 @@ export default {
           }
           
           if (isSpam) {
-             await putCacheAndKV(`banned_${userId}`, 'true');
+             await banUser(userId, userName, `违禁词: ${matchedWord}`);
              ctx.waitUntil(incStat('blocked'));
              ctx.waitUntil(addBlockLog(userId, userName, '违禁词封禁', rawContent));
              
@@ -1103,13 +1491,13 @@ export default {
              if (msg.text) {
                await tgReq('sendMessage', { 
                  chat_id: admin, 
-                 text: `${warningTag}💬 **来自 👤 ${display}** (\`${userId}\`)\n\n${msg.text}`, 
+                 text: `${warningTag}💬 **来自 👤 ${escapeMd(display)}** (\`${userId}\`)\n\n${escapeMd(msg.text)}`, 
                  parse_mode: 'Markdown', reply_markup: adminQuickActions 
                });
              } else {
                await tgReq('sendMessage', { 
                  chat_id: admin, 
-                 text: `${warningTag}📎 **来自 👤 ${display}** (\`${userId}\`) 发送了 **${mediaDesc}**：`, 
+                 text: `${warningTag}📎 **来自 👤 ${escapeMd(display)}** (\`${userId}\`) 发送了 **${mediaDesc}**：`, 
                  parse_mode: 'Markdown', reply_markup: adminQuickActions 
                });
                await tgReq('forwardMessage', { chat_id: admin, from_chat_id: userId, message_id: msgId });
@@ -1140,7 +1528,7 @@ export default {
                          if (safeOcrText.includes(word.toLowerCase())) { isImgSpam = true; break; }
                       }
                       if (isImgSpam) {
-                         await putCacheAndKV(`banned_${userId}`, 'true');
+                         await banUser(userId, userName, '图片违禁词');
                          ctx.waitUntil(incStat('blocked'));
                          ctx.waitUntil(addBlockLog(userId, userName, '图片 OCR 违禁词识别封禁', `解析文字: ${imageText}`));
                          return new Response('OK');
@@ -1153,7 +1541,7 @@ export default {
                    const qrContent = qrJson[0]?.symbol[0]?.data;
                    if (qrContent) {
                       if (qrContent.includes('t.me/') || qrContent.includes('http://') || qrContent.includes('https://')) {
-                         await putCacheAndKV(`banned_${userId}`, 'true');
+                         await banUser(userId, userName, '图片二维码引流');
                          ctx.waitUntil(incStat('blocked'));
                          ctx.waitUntil(addBlockLog(userId, userName, '图片 QR 码违禁引流封禁', `解密二维码: ${qrContent}`));
                          return new Response('OK');
@@ -1165,6 +1553,23 @@ export default {
 
           ctx.waitUntil(incStat('blocked'));
           ctx.waitUntil(addBlockLog(userId, userName, '未验证拦截', msg.text || `[${mediaDesc || '媒体'}]`));
+
+          // Cloudflare Turnstile 验证（已配置密钥时，替代原来的 Emoji 算术验证）
+          if (env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY) {
+            // 60 秒内只发一次验证按钮，防止对方刷消息时机器人跟着刷屏
+            if (await env.KV.get(`verify_sent_${userId}`)) return new Response('OK');
+            await env.KV.put(`verify_sent_${userId}`, '1', { expirationTtl: 60 });
+            const verifyUrl = await makeVerifyUrl(userId);
+            await tgReq('sendMessage', {
+              chat_id: userId,
+              text: isZh
+                ? '🛡️ **人机验证**\n\n为了防止垃圾信息骚扰，请点击下方按钮完成 Cloudflare 验证（约几秒）。验证通过后 7 天内不用重复验证。\n\n链接 10 分钟内有效。'
+                : '🛡️ **Human verification**\n\nPlease tap the button below to complete Cloudflare verification. The link is valid for 10 minutes.',
+              parse_mode: 'Markdown', reply_to_message_id: msgId,
+              reply_markup: { inline_keyboard: [[{ text: isZh ? '🛡️ 点击完成人机验证' : '🛡️ Verify now', url: verifyUrl }]] }
+            });
+            return new Response('OK');
+          }
 
           // 验证码下发阶段
           const customWelcome = await getCacheOrKV('welcome_msg') || (isZh ? '您好！为了防止垃圾信息，请完成简单验证：' : 'Hi! To prevent spam, please verify:');
