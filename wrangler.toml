@@ -3,10 +3,14 @@ main = "worker.js"
 compatibility_date = "2024-04-01"
 
 # 声明项目需要的环境变量
-# 一键部署时，CF 网页会自动弹窗让用户填写这两个值
+# 一键部署时，CF 网页会自动弹窗让用户填写这些值
+# TURNSTILE 两项部署时可以先留空，部署拿到 Worker 域名、创建好 Turnstile 小组件后再到
+# Worker 的「设置 -> 变量和密钥」里填上（TURNSTILE_SECRET_KEY 建议用「密钥」类型添加）
 [vars]
 BOT_TOKEN = ""
 ADMIN_ID = ""
+TURNSTILE_SITE_KEY = ""
+TURNSTILE_SECRET_KEY = ""
 
 # 声明项目需要的 KV 数据库
 # 一键部署时，CF 会自动帮用户创建一个 KV 并绑定到这个变量名
